@@ -263,6 +263,28 @@ timeseries_parameters.hydro_service_CL_DGA <- function(x, ...) {
   )
 }
 
+.cl_cr2_normalize_export_url <- function(url,
+                                         base_url = "https://explorador.cr2.cl/") {
+  url <- trimws(as.character(url))
+
+  if (!length(url) || is.na(url) || !nzchar(url)) {
+    return(NA_character_)
+  }
+
+  # protocol-relative URL, e.g. //explorador.cr2.cl/tmp/...
+  if (grepl("^//", url)) {
+    return(paste0("https:", url))
+  }
+
+  # already absolute
+  if (grepl("^https?://", url, ignore.case = TRUE)) {
+    return(url)
+  }
+
+  # relative path, e.g. tmp/map_xxx/EC_series.csv
+  xml2::url_absolute(url, base_url)
+}
+
 
 #' @export
 stations.hydro_service_CL_DGA <- function(x, ...) {
@@ -399,51 +421,134 @@ stations.hydro_service_CL_DGA <- function(x, ...) {
 # -----------------------------------------------------------------------------
 
 .cl_cr2_download_q_daily <- function(site) {
-  # site: 8-digit DGA code as character, e.g. "01001002"
+  site <- trimws(as.character(site))
 
-  original <- paste0(
+  end_epoch <- as.integer(as.POSIXct(Sys.Date(), tz = "UTC"))
+
+  # ASCII source, but actual UTF-8 at runtime
+  months_txt <- "A\u00f1o completo"
+
+  options_str <- paste0(
+    "{",
+    "\"variable\":{\"id\":\"qflxDaily\",\"var\":\"caudal\",",
+    "\"intv\":\"daily\",\"season\":\"year\",\"stat\":\"mean\",",
+    "\"minFrac\":80},",
+    "\"time\":{\"start\":-946771200,\"end\":", end_epoch, ",",
+    "\"months\":\"", months_txt, "\"},",
+    "\"anomaly\":{\"enabled\":false,\"type\":\"dif\",\"rank\":\"no\",",
+    "\"start_year\":1980,\"end_year\":2010,\"minFrac\":70},",
+    "\"map\":{\"stat\":\"mean\",\"minFrac\":10,",
+    "\"borderColor\":\"7F7F7F\",\"colorRamp\":\"Jet\",",
+    "\"showNaN\":false,",
+    "\"limits\":{\"range\":[5,95],\"size\":[4,12],\"type\":\"prc\"}},",
+    "\"series\":{\"sites\":[\"", site, "\"],\"start\":null,\"end\":null},",
+    "\"export\":{\"map\":\"Shapefile\",\"series\":\"CSV\",",
+    "\"view\":{\"frame\":\"Vista Actual\",\"map\":\"roadmap\",",
+    "\"clat\":-17.9942,\"clon\":-69.255,",
+    "\"zoom\":8,\"width\":652,\"height\":602}},",
+    "\"action\":[\"export_series\"]",
+    "}"
+  )
+
+  website <- paste0(
     "https://explorador.cr2.cl/request.php?options=",
-    "{%22variable%22:{%22id%22:%22qflxDaily%22,%22var%22:%22caudal%22,",
-    "%22intv%22:%22daily%22,%22season%22:%22year%22,%22stat%22:%22mean%22,",
-    "%22minFrac%22:80},%22time%22:{%22start%22:-946771200,%22end%22:",
-    "1631664000,%22months%22:%22A%C3%B1o%20completo%22},",
-    "%22anomaly%22:{%22enabled%22:false,%22type%22:%22dif%22,",
-    "%22rank%22:%22no%22,%22start_year%22:1980,%22end_year%22:2010,",
-    "%22minFrac%22:70},%22map%22:{%22stat%22:%22mean%22,%22minFrac%22:10,",
-    "%22borderColor%22:%227F7F7F%22,%22colorRamp%22:%22Jet%22,",
-    "%22showNaN%22:false,%22limits%22:{%22range%22:[5,95],",
-    "%22size%22:[4,12],%22type%22:%22prc%22}},%22series%22:{%22sites%22:[%22"
+    curl::curl_escape(enc2utf8(options_str))
   )
 
-  ending <- paste0(
-    "%22],%22start%22:null,%22end%22:null},%22export%22:{%22map%22:",
-    "%22Shapefile%22,%22series%22:%22CSV%22,%22view%22:{%22frame%22:",
-    "%22Vista%20Actual%22,%22map%22:%22roadmap%22,%22clat%22:-18.0036,",
-    "%22clon%22:-69.6331,%22zoom%22:5,%22width%22:461,%22height%22:2207}},",
-    "%22action%22:[%22export_series%22]}"
+  # Debug check: should be TRUE
+  # grepl("A%C3%B1o", website)
+
+  req <- httr2::request(website) |>
+    httr2::req_user_agent(
+      "hydrodownloadR (+https://github.com/bafg-bund/hydrodownloadR)"
+    ) |>
+    httr2::req_headers(
+      Accept = "application/json, text/javascript, */*; q=0.01",
+      Referer = "https://explorador.cr2.cl/",
+      `X-Requested-With` = "XMLHttpRequest"
+    ) |>
+    httr2::req_timeout(60)
+
+  resp <- perform_request(req)
+  body_txt <- httr2::resp_body_string(resp)
+
+  js <- try(jsonlite::fromJSON(body_txt), silent = TRUE)
+  if (inherits(js, "try-error")) {
+    rlang::warn(paste0(
+      "CL_DGA/CR2: could not parse JSON response for station ", site
+    ))
+    return(tibble::tibble())
+  }
+
+  csv_url <- js$export$series$url
+
+  if (is.null(csv_url) || !length(csv_url)) {
+    rlang::warn(paste0(
+      "CL_DGA/CR2: no CSV URL in response for station ", site
+    ))
+    return(tibble::tibble())
+  }
+
+  csv_url <- .cl_cr2_normalize_export_url(
+    csv_url,
+    base_url = "https://explorador.cr2.cl/"
   )
 
-  website <- paste0(original, site, ending)
+  if (is.na(csv_url) || !nzchar(csv_url)) {
+    rlang::warn(paste0(
+      "CL_DGA/CR2: invalid CSV URL in response for station ", site
+    ))
+    return(tibble::tibble())
+  }
 
-  # be polite with CR2 server
-  Sys.sleep(0.25)
+  read_csv_httr2 <- function(url) {
+    tmp <- tempfile(fileext = ".csv")
 
-  s <- rvest::session(website)
-  body_txt <- s |>
-    rvest::html_element("body") |>
-    rvest::html_text()
+    req_csv <- httr2::request(url) |>
+      httr2::req_user_agent(
+        "hydrodownloadR (+https://github.com/bafg-bund/hydrodownloadR)"
+      ) |>
+      httr2::req_headers(
+        Referer = "https://explorador.cr2.cl/"
+      ) |>
+      httr2::req_timeout(60)
 
-  # Extract CSV URL from the HTML-ish response
-  page <- gsub("(.*)(https://.*)(\"}}})", "\\2", body_txt)
-  page <- as.character(page)
+    resp_csv <- perform_request(req_csv)
+    writeBin(httr2::resp_body_raw(resp_csv), tmp)
 
-  outpath <- tempfile(fileext = ".csv")
-  utils::download.file(page, outpath, quiet = TRUE)
+    out <- readr::read_delim(tmp, show_col_types = FALSE)
+    names(out) <- sub("\\s+", "", names(out))
 
-  original_data <- readr::read_delim(outpath, show_col_types = FALSE)
-  names(original_data) <- sub("\\s+", "", names(original_data))
+    tibble::as_tibble(out)
+  }
 
-  tibble::as_tibble(original_data)
+  out <- try(read_csv_httr2(csv_url), silent = TRUE)
+
+  # fallback without www
+  if (inherits(out, "try-error")) {
+    csv_url2 <- sub(
+      "^https://www\\.explorador\\.cr2\\.cl",
+      "https://explorador.cr2.cl",
+      csv_url
+    )
+
+    if (!identical(csv_url2, csv_url)) {
+      out <- try(read_csv_httr2(csv_url2), silent = TRUE)
+      if (!inherits(out, "try-error")) {
+        csv_url <- csv_url2
+      }
+    }
+  }
+
+  if (inherits(out, "try-error")) {
+    rlang::warn(paste0(
+      "CL_DGA/CR2: CSV download failed for station ", site
+    ))
+    return(tibble::tibble())
+  }
+
+  attr(out, "source_url") <- csv_url
+  out
 }
 
 .cl_fetch_q_daily <- function(x,
@@ -503,6 +608,8 @@ stations.hydro_service_CL_DGA <- function(x, ...) {
     value         = value,
     unit          = "m^3/s",
     quality_code  = NA_character_,
+    quality_name  = NA_character_,
+    quality_desc  = NA_character_,
     source_url    = x$base_url
   )
 }

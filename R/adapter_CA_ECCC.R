@@ -179,7 +179,22 @@ COLLECTION_DAILY_MEAN     <- "hydrometric-daily-mean"
 
 .ca_ensure_hydat_sqlite <- function(force = FALSE) {
   sqlite <- .ca_hydat_sqlite_path()
-  if (!isTRUE(force) && !is.null(sqlite) && file.exists(sqlite)) return(sqlite)
+
+  if (!isTRUE(force) && !is.null(sqlite) && file.exists(sqlite)) {
+    age_days <- as.numeric(Sys.time() - file.info(sqlite)$mtime, units = "days")
+
+    if (!is.na(age_days) && age_days > 90) {
+      cli::cli_inform(c(
+        "i" = "Using cached HYDAT database.",
+        " " = paste0("Cached file age: ", round(age_days), " days."),
+        " " = "If you want to ensure you are using the latest HYDAT release, run:",
+        " " = "hydrodownloadR:::.ca_ensure_hydat_sqlite(force = TRUE)"
+      ))
+    }
+
+    return(sqlite)
+  }
+
   .ca_download_and_unzip_hydat(force = force)
 }
 
@@ -290,7 +305,8 @@ COLLECTION_DAILY_MEAN     <- "hydrometric-daily-mean"
     value         = numeric(0),
     unit          = character(0),
     quality_code  = character(0),
-    qf_desc       = character(0),
+    quality_name  = NA_character_,
+    quality_desc  = NA_character_,
     source_url    = character(0)
   )
 }
@@ -508,10 +524,13 @@ timeseries.hydro_service_CA_ECCC <- function(x,
       provider_name = x$provider_name,
       parameter     = parameter,
       unit          = pm$unit,
-      qf_desc       = if (is.null(desc_map)) NA_character_ else unname(desc_map[.data$quality_code]),
+      quality_code  = if (is.null(desc_map)) NA_character_ else unname(desc_map[.data$quality_code]),
+      quality_name  = NA_character_,
+      quality_desc  = NA_character_,
       .before = 1
     ) |>
     dplyr::mutate(source_url = source_url) |>
     dplyr::select(country, provider_id, provider_name, station_id, parameter,
-                  timestamp, value, unit, quality_code, qf_desc, source_url)
+                  timestamp, value, unit, quality_code, quality_name,
+                  quality_desc, source_url)
 }

@@ -1,3 +1,57 @@
+# hydrodownloadR 0.1.5
+
+## Resubmission
+
+This is a resubmission. In this version I have:
+
+* fixed a small bug in the MX_CONAGUA station metadata parser where the basin
+  field was removed too aggressively although it is still used internally as
+  the river field.
+* kept the public station metadata output aligned with the package-wide station
+  schema by omitting provider-specific columns.
+* Removed the unfinished adapters AR_SNIH, BO_SENAMHI, ICPDR_DANUBEHIS, and IN_NWDP, which are still under development and will be included in a future release.
+*Removed an unused package import (openssl).
+*Cleaned the package namespace and regenerated the documentation.
+
+## R CMD check results
+
+0 errors | 0 warnings | 1 NOTE
+
+Remaining NOTE:
+
+unable to verify current time (Windows-specific check environment)
+
+
+# hydrodownloadR 0.1.4
+
+## New data sources
+
+* Added support for hydrological data providers in Afghanistan, Colombia,
+  Israel, Mexico, Peru, and Portugal.
+* Added water-quality data support for Switzerland.
+
+## Improvements
+
+* Japan MLIT station coordinates are now retrieved from the official MLIT
+  website, with packaged metadata used as a fallback.
+* Switzerland now uses the official BAFU API at data.bafu.admin.ch.
+* Added station identifiers to time-series output.
+* Added `quality_name` and `quality_desc` to time-series output for improved
+  consistency across providers.
+* Chile now supports flexible date ranges.
+* Improved database update handling for Canada.
+* Updated provider base URLs for Austria and Finland.
+* Improved rate limiting for Brazil and fixed the `mdbtools` fallback on macOS.
+* Adapted the Netherlands provider to API changes.
+* Restricted the Denmark HTTP/1.1 workaround to Unix/HPC systems.
+* Improved dynamic provider registry handling.
+
+## Bug fixes
+
+* Corrected Poland timestamps affected by hydrological-year handling.
+* Fixed an export URL.
+
+
 # hydrodownloadR 0.1.3
 * add script for US_USGS_XXX that builds compact USGS station metadata bundle for hydrodownloadRdata release asset
 * update USGS metadata cache
